@@ -53,7 +53,7 @@ test_that("with commonalityLedgers, the four fits of the ELF give the commonalit
   }
   ledgers <- list(fNone = fit(rep(100, 8), 1), fClim = fit(obs, 0.8), fFuel = fit(rep(100, 8), 0.5),
                   fBoth = fit(obs, 0.4))
-  testthat::local_mocked_bindings(readSpreadFitLedger = function(spreadFitFilename, ...) ledgers[[spreadFitFilename]],
+  testthat::local_mocked_bindings(readFitLedger = function(model, filename, ...) ledgers[[filename]],
                                   .package = "fireSenseUtils")
   out <- withr::local_tempdir()
   objs <- toyPartitionObjects()
@@ -89,7 +89,7 @@ test_that("with commonalityHindcastPaths, the between-year score comes from the 
     r
   }
   ledgers <- list(fNone = fit(1), fClim = fit(0.8), fFuel = fit(0.5), fBoth = fit(0.4))
-  testthat::local_mocked_bindings(readSpreadFitLedger = function(spreadFitFilename, ...) ledgers[[spreadFitFilename]],
+  testthat::local_mocked_bindings(readFitLedger = function(model, filename, ...) ledgers[[filename]],
                                   .package = "fireSenseUtils")
   hcRoot <- withr::local_tempdir()
   writeHindcast <- function(fit, sim) {
