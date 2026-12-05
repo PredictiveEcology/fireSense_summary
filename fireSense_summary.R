@@ -9,7 +9,7 @@ defineModule(sim, list(
     person("Ian MS", "Eddy", email = "ian.eddy@nrcan-rncan.gc.ca", role = "aut")
   ),
   childModules = character(0),
-  version = list(fireSense_summary = "1.1.0.9007"),
+  version = list(fireSense_summary = "1.1.0.9008"),
   timeframe = as.POSIXlt(c(NA, NA)),
   timeunit = "year",
   citation = list("citation.bib"),
@@ -275,17 +275,37 @@ hindcastSave <- function(sim) {
   Map(function(x, f) data.table::fwrite(x, f), tables, files)
   if (!is.null(obs$polys) && NROW(obs$polys)) {
     files <- c(files, file.path(outputPath(sim), hindcastFiles[["observedPolys"]]))
-    terra::writeVector(obs$polys, files[[length(files)]], overwrite = TRUE)
+    writeVectorLocal(obs$polys, files[[length(files)]])
   }
   if (!is.null(obs$points) && NROW(obs$points)) {
     files <- c(files, file.path(outputPath(sim), hindcastFiles[["observedPoints"]]))
-    terra::writeVector(obs$points, files[[length(files)]], overwrite = TRUE)
+    writeVectorLocal(obs$points, files[[length(files)]])
   }
   ## named for the hindcast, not time(sim), which is a decimal year here
   files <- c(files, file.path(outputPath(sim), hindcastFiles[["burnMap"]]))
   terra::writeRaster(sim$burnMap, files[[length(files)]], datatype = "INT2U", overwrite = TRUE)
   sim <- registerOutputs(files, sim)
   writeRunMetrics(sim, observed = obs$counts)
+}
+
+#' Write a vector file on local disk, then move it into place
+#'
+#' A GeoPackage is an SQLite database, and SQLite hangs intermittently on a parallel file system (GPFS) because of
+#' its file locks. A hung write leaves an empty file that `terra::writeVector()` then cannot overwrite. This writes
+#' to `tempdir()` and puts the file at `file` with `reproducible::copyFile()`, which copies under a temporary name
+#' in the destination folder and renames it over `file`: `file` is never half-written, and an empty one is replaced.
+#'
+#' @param x A `SpatVector`.
+#' @param file The destination, including the extension.
+#'
+#' @return `file`, invisibly.
+writeVectorLocal <- function(x, file) {
+  tmp <- file.path(tempfile("vect"), basename(file))
+  dir.create(dirname(tmp))
+  on.exit(unlink(dirname(tmp), recursive = TRUE), add = TRUE)
+  terra::writeVector(x, tmp, overwrite = TRUE)
+  reproducible::copyFile(tmp, file, overwrite = TRUE)
+  invisible(file)
 }
 
 #' Write this run's metrics row (single mode)

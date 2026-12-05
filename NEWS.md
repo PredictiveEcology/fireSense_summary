@@ -1,5 +1,7 @@
 # fireSense_summary (development version)
 
+* The hindcast's `hindcast_observedPolys.gpkg` and `hindcast_observedPoints.gpkg` are written to local disk and then moved into `outputPath(sim)`, so a write that hangs on GPFS (SQLite file locks) no longer leaves an empty file that makes every rerun fail ("Creation of output dataset failed"); an empty file already there is replaced. Needs `reproducible::copyFile()` with `overwrite` (reproducible >= 3.2.1.9089 writes through a temporary name).
+
 * The README shows the module's events, the objects each reads and writes, and a figure per event, generated from the code (needs SpaDES.core 3.2.1.9068 or later; older versions leave them out).
 
 * `simOutputPath` is no longer part of the module's event cache keys (`defineParameter(cacheKey = FALSE)`; SpaDES.core >= 3.2.1.9047). Single mode never reads it (a default of `outputPath(sim)`, which differs between machines); multi mode is not cached by default. The event cache keys of this module change once.
