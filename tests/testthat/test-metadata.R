@@ -41,7 +41,7 @@ test_that("parameters are the expected names", {
   md <- SpaDES.core::moduleMetadata(module = moduleName, path = modulePath)
   expect_identical(
     sort(md$parameters$paramName),
-    sort(c(".runName", "climateScenario", "escapeSizeHa", "fireCauses", "hindcastInterval", "hindcastYear", "mode", "repMaps", "reps",
+    sort(c(".runName", "climateScenario", "escapeSizeHa", "fireCauses", "hindcastInterval", "hindcastYear", "localTempPath", "mode", "repMaps", "reps",
            "simOutputPath", "studyAreaName", "years"))
   )
 })
@@ -61,7 +61,7 @@ test_that("parameter classes and defaults are as declared", {
   expect_identical(
     stats::setNames(unlist(p$paramClass), p$paramName),
     c(.runName = "character", climateScenario = "character", escapeSizeHa = "numeric", fireCauses = "character", hindcastInterval = "numeric",
-      hindcastYear = "integer", mode = "character", repMaps = "logical", reps = "integer",
+      hindcastYear = "integer", localTempPath = "character", mode = "character", repMaps = "logical", reps = "integer",
       simOutputPath = "character", studyAreaName = "character", years = "integer")
   )
   dflt <- stats::setNames(p$default, p$paramName)
@@ -112,6 +112,7 @@ test_that(".inputObjects returns the simList unchanged", {
 test_that("`simOutputPath` is not part of the module's cache keys", {
   ## single mode never reads it; it only names the folder multi mode writes its figures to
   p <- SpaDES.core::moduleMetadata(module = moduleName, path = modulePath)$parameters
-  expect_false(p$cacheKey[p$paramName == "simOutputPath"])
-  expect_true(all(p$cacheKey[p$paramName != "simOutputPath"]))
+  notKeys <- c("simOutputPath", "localTempPath")      # localTempPath only names where a file is staged
+  expect_false(any(p$cacheKey[p$paramName %in% notKeys]))
+  expect_true(all(p$cacheKey[!p$paramName %in% notKeys]))
 })

@@ -223,6 +223,12 @@ test_that("a GPKG is written over an empty leftover, and no temporary file stays
   s <- makeHindcastSim()
   s$.mods$fireSense_summary$writeVectorLocal(v, f)
   expect_equal(NROW(terra::vect(f)), 1)
+  local <- withr::local_tempdir()                            # a non-default local folder, as localTempPath
+  file.create(f)
+  s$.mods$fireSense_summary$writeVectorLocal(v, f, local)
+  expect_equal(NROW(terra::vect(f)), 1)
+  expect_identical(list.files(local, all.files = TRUE, no.. = TRUE), character(0))
+  expect_error(s$.mods$fireSense_summary$writeVectorLocal(v, f, file.path(f, "x")), "localTempPath")
   expect_identical(list.files(out, all.files = TRUE, no.. = TRUE), basename(f))
 })
 

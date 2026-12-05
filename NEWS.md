@@ -1,6 +1,6 @@
 # fireSense_summary (development version)
 
-* The hindcast's `hindcast_observedPolys.gpkg` and `hindcast_observedPoints.gpkg` are written to local disk and then moved into `outputPath(sim)`, so a write that hangs on GPFS (SQLite file locks) no longer leaves an empty file that makes every rerun fail ("Creation of output dataset failed"); an empty file already there is replaced. Needs `reproducible::copyFile()` with `overwrite` (reproducible >= 3.2.1.9089 writes through a temporary name).
+* The hindcast's `hindcast_observedPolys.gpkg` and `hindcast_observedPoints.gpkg` are written to local disk and then moved into `outputPath(sim)`, so a write that hangs on GPFS (SQLite file locks) no longer leaves an empty file that makes every rerun fail ("Creation of output dataset failed"); an empty file already there is replaced. The folder written in first is the new parameter `localTempPath` (default `tempdir()`; set it where `tempdir()` is on GPFS, e.g. `/dev/shm`). Needs reproducible >= 3.2.1.9088 (`copyFile()` renames a temporary file into place).
 
 * The README shows the module's events, the objects each reads and writes, and a figure per event, generated from the code (needs SpaDES.core 3.2.1.9068 or later; older versions leave them out).
 
