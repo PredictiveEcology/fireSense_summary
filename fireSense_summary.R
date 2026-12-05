@@ -9,7 +9,7 @@ defineModule(sim, list(
     person("Ian MS", "Eddy", email = "ian.eddy@nrcan-rncan.gc.ca", role = "aut")
   ),
   childModules = character(0),
-  version = list(fireSense_summary = "1.1.0.9007"),
+  version = list(fireSense_summary = "1.1.0.9008"),
   timeframe = as.POSIXlt(c(NA, NA)),
   timeunit = "year",
   citation = list("citation.bib"),
@@ -18,7 +18,7 @@ defineModule(sim, list(
   reqdPkgs = list(
     "assertthat", "cowplot", "data.table", "fs", "ggplot2", "googledrive", "httr2",
     "FOR-CAST/fireregimetools@main (>= 0.1.0.9001)", ## fetch_nfdb_points()
-    "purrr", "qs2", "RColorBrewer", "reproducible", "terra", "tidyterra",
+    "purrr", "qs2", "RColorBrewer", "reproducible (>= 3.2.1.9088)", "terra", "tidyterra",
     "raster", "rasterVis", ## TODO: remove these once fireSenseUtils::plotCumulativeBurns switched to ggplot2/tidyterra
     "PredictiveEcology/fireSenseUtils@development (>= 0.2.3.9158)", ## ELFmetricsFilename()
     "PredictiveEcology/SpaDES.core@development (>= 3.2.1.9047)", ## dirnamesFromSet(), resolveSimYears(), padYears(); 9047: defineParameter(cacheKey = FALSE)
@@ -36,6 +36,11 @@ defineModule(sim, list(
                                  "Not part of the event cache key: in multi mode, which reads the replicate folders under it,",
                                  "keep `.useCache` off, or a changed folder would give a stale cache hit."),
                     cacheKey = FALSE), ## single mode never reads it; a path differs between machines
+    defineParameter("localTempPath", "character", NA_character_, NA, NA,
+                    desc = paste("A folder on the node's local disk, where the hindcast's GeoPackage files are written before they are",
+                                 "moved into `outputPath(sim)`. `NA` uses `tempdir()`. GeoPackage is SQLite, which hangs on a",
+                                 "parallel file system (GPFS); set this where `tempdir()` is itself on one (e.g. `/dev/shm`)."),
+                    cacheKey = FALSE), ## where a file is staged, not what it holds
     defineParameter(".runName", "character", NA_character_, NA, NA,
                     desc = paste("Name of this run, e.g. '13.1_NRV_370_1'; names its metrics file",
                                  "(`fireSenseUtils::ELFmetricsFilename()`). `NA`: the name of `outputPath(sim)`.")),
@@ -275,17 +280,40 @@ hindcastSave <- function(sim) {
   Map(function(x, f) data.table::fwrite(x, f), tables, files)
   if (!is.null(obs$polys) && NROW(obs$polys)) {
     files <- c(files, file.path(outputPath(sim), hindcastFiles[["observedPolys"]]))
-    terra::writeVector(obs$polys, files[[length(files)]], overwrite = TRUE)
+    writeVectorLocal(obs$polys, files[[length(files)]], P(sim)$localTempPath)
   }
   if (!is.null(obs$points) && NROW(obs$points)) {
     files <- c(files, file.path(outputPath(sim), hindcastFiles[["observedPoints"]]))
-    terra::writeVector(obs$points, files[[length(files)]], overwrite = TRUE)
+    writeVectorLocal(obs$points, files[[length(files)]], P(sim)$localTempPath)
   }
   ## named for the hindcast, not time(sim), which is a decimal year here
   files <- c(files, file.path(outputPath(sim), hindcastFiles[["burnMap"]]))
   terra::writeRaster(sim$burnMap, files[[length(files)]], datatype = "INT2U", overwrite = TRUE)
   sim <- registerOutputs(files, sim)
   writeRunMetrics(sim, observed = obs$counts)
+}
+
+#' Write a vector file on local disk, then move it into place
+#'
+#' A GeoPackage is an SQLite database, and SQLite hangs intermittently on a parallel file system (GPFS) because of
+#' its file locks. A hung write leaves an empty file that `terra::writeVector()` then cannot overwrite. This writes
+#' to a folder on local disk (`localTempPath`) and puts the file at `file` with `reproducible::copyFile()`, which copies under a temporary name
+#' in the destination folder and renames it over `file`: `file` is never half-written, and an empty one is replaced.
+#'
+#' @param x A `SpatVector`.
+#' @param file The destination, including the extension.
+#' @param localTempPath A local folder to write in first; `NA` is `tempdir()`. It matters where `tempdir()` is on
+#'   GPFS (a job's `TMPDIR` set to a shared folder).
+#'
+#' @return `file`, invisibly.
+writeVectorLocal <- function(x, file, localTempPath = NA_character_) {
+  tmp <- file.path(tempfile("vect", if (is.na(localTempPath)) tempdir() else localTempPath), basename(file))
+  if (!dir.create(dirname(tmp), recursive = TRUE))
+    stop("Could not make the local folder ", dirname(tmp), " to write ", basename(file), " in; see `localTempPath`.")
+  on.exit(unlink(dirname(tmp), recursive = TRUE), add = TRUE)
+  terra::writeVector(x, tmp, overwrite = TRUE)
+  reproducible::copyFile(tmp, file, overwrite = TRUE, silent = TRUE) ## silent: rsync -avP can leave a partial file
+  invisible(file)
 }
 
 #' Write this run's metrics row (single mode)

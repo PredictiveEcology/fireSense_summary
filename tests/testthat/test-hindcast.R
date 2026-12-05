@@ -213,3 +213,33 @@ test_that("hindcast stops when flammableRTM, the core and buffer burnable pixels
   s$flammableRTM <- NULL
   expect_error(SpaDES.core::spades(s, debug = FALSE), "flammableRTM")
 })
+
+test_that("a GPKG is written over an empty leftover, and no temporary file stays in the destination", {
+  v <- terra::vect(cbind(1000, 2000), crs = "EPSG:3978")
+  out <- withr::local_tempdir()
+  f <- file.path(out, "hindcast_observedPoints.gpkg")
+  file.create(f)                                           # what a hung write on GPFS left behind
+  expect_error(terra::writeVector(v, f, overwrite = TRUE)) # the old code
+  s <- makeHindcastSim()
+  s$.mods$fireSense_summary$writeVectorLocal(v, f)
+  expect_equal(NROW(terra::vect(f)), 1)
+  local <- withr::local_tempdir()                            # a non-default local folder, as localTempPath
+  file.create(f)
+  s$.mods$fireSense_summary$writeVectorLocal(v, f, local)
+  expect_equal(NROW(terra::vect(f)), 1)
+  expect_identical(list.files(local, all.files = TRUE, no.. = TRUE), character(0))
+  expect_error(s$.mods$fireSense_summary$writeVectorLocal(v, f, file.path(f, "x")), "localTempPath")
+  expect_identical(list.files(out, all.files = TRUE, no.. = TRUE), basename(f))
+})
+
+test_that("hindcast replaces an empty observed-polygons file left by a hung write", {
+  s <- makeHindcastSim()
+  out <- SpaDES.core::outputPath(s)
+  f <- file.path(out, "hindcast_observedPolys.gpkg")
+  dir.create(out, showWarnings = FALSE, recursive = TRUE)
+  file.create(f)
+  SpaDES.core::spades(s, debug = FALSE)
+  expect_gt(NROW(terra::vect(f)), 0L)
+  expect_false(any(startsWith(list.files(out, all.files = TRUE, no.. = TRUE), ".")))  # no rsync or temporary leftovers
+  expect_false(any(grepl("tmp|vect", list.files(out))))
+})
