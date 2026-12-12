@@ -9,7 +9,7 @@ defineModule(sim, list(
     person("Ian MS", "Eddy", email = "ian.eddy@nrcan-rncan.gc.ca", role = "aut")
   ),
   childModules = character(0),
-  version = list(fireSense_summary = "1.1.0.9019"),
+  version = list(fireSense_summary = "1.1.0.9020"),
   timeframe = as.POSIXlt(c(NA, NA)),
   timeunit = "year",
   citation = list("citation.bib"),
@@ -39,14 +39,27 @@ defineModule(sim, list(
                           "'variancePartition': at `end(sim)`, how much of the fire signal each part of the spread model carries",
                           "(climate, fuel, young stands, non-forest), between years and within years, for the ELF of the run",
                           "(`variancePartitionSave()`); written to `variancePartition.csv` in `outputPath(sim)`, with a figure per",
-                          "ELF and method.")),
+                          "ELF and method.",
+                          "'nrvRegion': one NRV per unit of the reporting layer `nrvRegionLayer`, and one for the whole layer,",
+                          "combined across the ELF NRV reports `nrvRegionFolders` (`nrvRegion()`); written below `simOutputPath`.")),
     defineParameter("nrvComparisonPath", "character", NA_character_, NA, NA,
                     desc = paste("(mode = 'ELFmap') folder with one subfolder per reported ELF, each holding below it NRV_summary's",
-                                 "`nrvInside.csv`. The ELFs are coloured by the percentage of their tests",
+                                 "comparison tables (`lm_nrvComparison.csv`, `st_nrvComparison.csv`; `nrvInsideTable()`). The ELFs are coloured by the percentage of their tests",
                                  "inside the NRV (red none, green all): `ELFmap` over all tests, `ELFmap_stand` over the",
                                  "stand-level tests only, and `ELFmap_st_<metric>` for each stand-level metric (below, inside or above the NRV range).",
                                  "The table is written to `simOutputPath` as",
                                  "`ELFmap_insideNRV.csv`. `NA`: the ELFs are filled green.")),
+    defineParameter("nrvRegionLayer", "character", NA_character_, NA, NA,
+                    desc = paste("(mode = 'nrvRegion') the reporting layer whose units are combined across ELFs, as the ELF",
+                                 "reports name it (their csv/st/<layer>/<unit>/ folders).")),
+    defineParameter("nrvRegionFolders", "character", NA_character_, NA, NA,
+                    desc = paste("(mode = 'nrvRegion') the ELF NRV report folders to combine, each named by its ELF and holding",
+                                 "NRV_summary's postprocess/ (made with `standGroupsCol`, so with units.csv) and the nrvreport's DONE.txt.")),
+    defineParameter("nrvRegionUnits", "character", NA_character_, NA, NA,
+                    desc = "(mode = 'nrvRegion') the units of `nrvRegionLayer` to combine. `NA`: all."),
+    defineParameter("nrvWindow", "numeric", 0.3, 0, 1,
+                    desc = paste("(mode = 'nrvRegion') the NRV years: the last `nrvWindow` of the run, `start(sim)` to `end(sim)`,",
+                                 "as NRV_summary's `nrvWindow` of the ELF reports.")),
     defineParameter("burnProbabilityMap", "logical", TRUE, NA, NA,
                     desc = paste("(mode = 'ELFmap') also write the national maps of annual burn probability to `simOutputPath`:",
                                  "`NRVburnProbability.tif` (simulated) and `NRVburnProbabilityHistoric.tif` (observed), cloud-optimized",
@@ -219,6 +232,8 @@ doEvent.fireSense_summary <- function(sim, eventTime, eventType) {
         P(sim)$.studyAreaName <- reproducible::.robustDigest(sim$rasterToMatch, algo = "xxhash64")
       if (P(sim)$mode == "ELFmap") {
         sim <- reportedELFsMap(sim)
+      } else if (P(sim)$mode == "nrvRegion") {
+        sim <- nrvRegion(sim)
       } else if (P(sim)$mode == "single") {
         sim <- scheduleEvent(sim, end(sim), "fireSense_summary", "save_single", .last())
         if (!is.na(P(sim)$hindcastYear)) {
@@ -592,32 +607,80 @@ nfdbShapefiles <- function(dst) {
 ## The files matching `pattern` anywhere below `<path>/<ELF>/`
 filesBelow <- function(path, ELF, pattern) list.files(file.path(path, ELF), pattern, recursive = TRUE, full.names = TRUE)
 
+## ---- NRV report tables (NRV_summary's outputs) ---------------------------------------------------------------
+## NRV_summary writes, per reporting layer, lm_nrvComparison.csv (landscape metrics) and, per unit, st_nrvComparison.csv
+## (stand-level measures): for each metric the NRV range (lo, hi, mid) over the NRV years, the current condition and its
+## position (below, inside, above). What FireSense derives from them is computed here, where it is read.
+
+## The national reporting layers of LandWebUtils::nationalReportingLayers() (NAME_SHORT): their landscape metrics are
+## not counted among an ELF's NRV tests, as the ELF's own reporting layers are
+nationalReportingLayerNames <- c("Province", "Ecozone", "Protected", "BorealCaribou", "Intact", "Intact2000")
+
+#' Whether each NRV comparison row is a test of the current condition
+#'
+#' A cover type that leads nowhere, or a species with no biomass, that is 0 in the current condition and in the NRV
+#' is not a test. The one definition of the rule, for the ELF map and the regional NRV.
+#'
+#' @param cmp Rows of an NRV comparison table (`metric`, `current`, `hi`).
+#'
+#' @return Logical, one per row.
+nrvTested <- function(cmp) {
+  !((grepl("^lead_", cmp$metric) | startsWith(cmp$metric, "biomass_")) & cmp$current == 0 & cmp$hi == 0)
+}
+
+#' The NRV tests of one ELF's report
+#'
+#' The tested rows (`nrvTested()`) of the landscape-metric comparisons of the ELF's own reporting layers
+#' (`csv/lm/<layer>/lm_nrvComparison.csv`, not the national layers) and of the stand-level comparison of the ELF's
+#' reporting area (`csv/st/<ELF>/st_nrvComparison.csv`; not its units', nor the weighted table of an ELF layer's unit
+#' `csv/st/<layer>/<ELF>/`), found anywhere below `<path>/<ELF>/`.
+#'
+#' @param path Folder with one subfolder per ELF.
+#' @param elf The ELF.
+#'
+#' @return A `data.table` with `group` ("landscape" or "stand"), `poly`, `metric`, `label` and `position`; `NULL`
+#'   when the ELF has no comparison table.
+nrvTests <- function(path, elf) {
+  lmFiles <- filesBelow(path, elf, "^lm_nrvComparison[.]csv$")
+  lmFiles <- lmFiles[basename(dirname(dirname(lmFiles))) == "lm" &
+                       !basename(dirname(lmFiles)) %in% nationalReportingLayerNames]
+  stFiles <- filesBelow(path, elf, "^st_nrvComparison[.]csv$")
+  stFiles <- stFiles[basename(dirname(stFiles)) == elf & basename(dirname(dirname(stFiles))) == "st"]
+  read <- function(f, group) {
+    d <- data.table::fread(f)
+    if (!"label" %in% names(d)) d$label <- d$metric
+    d <- d[nrvTested(d), ]
+    data.table::data.table(group = rep(group, nrow(d)), poly = as.character(d$poly), metric = d$metric,
+                           label = d$label, position = d$position)
+  }
+  tests <- c(lapply(lmFiles, read, "landscape"), lapply(stFiles, read, "stand"))
+  if (!length(tests)) NULL else data.table::rbindlist(tests)
+}
+
 #' Percentage of each ELF's NRV tests inside the natural range (mode = 'ELFmap')
 #'
-#' Reads the `nrvInside.csv` NRV_summary writes (columns `poly`, `group`, `nTests`, `nInside`, `pctInside`; one row
-#' per analysis group, `landscape` and `stand`, with its lead-nowhere rule applied) found anywhere below
-#' `<path>/<ELF>/`. The count of all groups is summed; the stand-level tests alone give `pctInsideStand` (`NA` for a
-#' file without a `stand` group). An ELF without the file is warned about and left out.
+#' From the comparison tables NRV_summary writes below `<path>/<ELF>/` (`nrvTests()`): the number of tests and of
+#' those inside the NRV range, of all groups, and the stand-level tests alone give `pctInsideStand` (`NA` without
+#' them). An ELF without the tables is warned about and left out.
 #'
 #' @param ELFs Character, the ELFs to read.
 #' @param path Folder with one subfolder per ELF.
 #'
-#' @return A `data.table` (no rows if no ELF has the file) with `ELF`, `nTests`, `nInside`, `pctInside` (`100 * nInside / nTests`, all groups) and
-#'   `pctInsideStand` (the same over the `stand` group's tests).
+#' @return A `data.table` (no rows if no ELF has the tables) with `ELF`, `nTests`, `nInside`, `pctInside`
+#'   (`100 * nInside / nTests`, all groups) and `pctInsideStand` (the same over the stand-level tests).
 nrvInsideTable <- function(ELFs, path) {
   one <- function(elf) {
-    file <- filesBelow(path, elf, "^nrvInside[.]csv$")
-    if (!length(file)) {
-      warning("ELF ", elf, ": no nrvInside.csv below ", file.path(path, elf),
+    tests <- nrvTests(path, elf)
+    if (is.null(tests)) {
+      warning("ELF ", elf, ": no NRV comparison table below ", file.path(path, elf),
               "; it is left out of the NRV map", call. = FALSE)
       return(NULL)
     }
-    inside <- data.table::fread(file[1])
-    stand <- inside[inside$group %in% "stand", ]
-    data.table::data.table(ELF = elf, nTests = sum(inside$nTests), nInside = sum(inside$nInside),
-                           pctInsideStand = if (nrow(stand)) 100 * sum(stand$nInside) / sum(stand$nTests) else NA_real_)
+    stand <- tests[tests$group %in% "stand", ]
+    data.table::data.table(ELF = elf, nTests = nrow(tests), nInside = sum(tests$position == "inside"),
+                           pctInsideStand = if (nrow(stand)) 100 * mean(stand$position == "inside") else NA_real_)
   }
-  ## the empty template keeps the columns when no ELF has the file
+  ## the empty template keeps the columns when no ELF has the tables
   tab <- data.table::rbindlist(c(list(data.table::data.table(ELF = character(), nTests = integer(), nInside = integer(),
                                                               pctInsideStand = numeric())), lapply(ELFs, one)))
   tab$pctInside <- 100 * tab$nInside / tab$nTests
@@ -631,9 +694,8 @@ positionColours <- c("#2166ac", "#1b9e77", "#7b3294")
 
 #' Position of each ELF's stand-level tests relative to the NRV (mode = 'ELFmap')
 #'
-#' Reads the `st_nrvComparison.csv` NRV_summary writes below `<path>/<ELF>/` (the rows of the ELF's own polygon,
-#' `poly == ELF`) and keeps the rows it marks `tested`: the lead-nowhere rule is NRV_summary's. An ELF without
-#' the file is warned about and left out.
+#' The stand-level tests of the ELF's reporting area (`nrvTests()`). An ELF without its stand table is warned about
+#' and left out.
 #'
 #' @param ELFs Character, the ELFs to read.
 #' @param path Folder with one subfolder per ELF.
@@ -641,14 +703,13 @@ positionColours <- c("#2166ac", "#1b9e77", "#7b3294")
 #' @return A `data.table` with `ELF`, `metric`, `label` and `code` (-1 below, 0 inside, 1 above the NRV range).
 nrvStandPositions <- function(ELFs, path) {
   one <- function(elf) {
-    files <- filesBelow(path, elf, "^st_nrvComparison[.]csv$")
-    if (!length(files)) {
-      warning("ELF ", elf, ": no st_nrvComparison.csv below ", file.path(path, elf),
+    tests <- nrvTests(path, elf)
+    cmp <- if (!is.null(tests)) tests[tests$group %in% "stand", ]
+    if (is.null(cmp) || !nrow(cmp)) {
+      warning("ELF ", elf, ": no st_nrvComparison.csv of its reporting area below ", file.path(path, elf),
               "; it is left out of the stand-level maps", call. = FALSE)
       return(NULL)
     }
-    cmp <- data.table::rbindlist(lapply(files, data.table::fread), fill = TRUE)
-    cmp <- cmp[cmp$poly %in% elf & cmp$tested %in% TRUE, ]
     data.table::data.table(ELF = rep(elf, nrow(cmp)), metric = cmp$metric, label = cmp$label,
                            code = c(below = -1, inside = 0, above = 1)[cmp$position])
   }
@@ -686,7 +747,7 @@ reportedELFsMap <- function(sim) {
   } else {
     inside <- nrvInsideTable(P(sim)$reportedELFs, P(sim)$nrvComparisonPath)
     if (!nrow(inside)) {
-      warning("no ELF has an nrvInside.csv below ", P(sim)$nrvComparisonPath, "; the NRV maps are not made",
+      warning("no ELF has an NRV comparison table below ", P(sim)$nrvComparisonPath, "; the NRV maps are not made",
               call. = FALSE)
     } else {
       data.table::fwrite(inside, file.path(P(sim)$simOutputPath, "ELFmap_insideNRV.csv"))
@@ -860,6 +921,309 @@ InitMulti <- function(sim) {
   mod$ignitionFirePoints <- observedInStudyArea(mod$ignitionFirePoints, sim$rasterToMatch)
 
   return(invisible(sim))
+}
+
+## ---- mode = "nrvRegion": one NRV per unit of a reporting layer across several ELFs ------------------------------
+## A region is a reporting layer's units seen across several ELFs, e.g. the Ontario boreal ecoregions, which several
+## ELFs share. Each ELF's NRV report (NRV_summary with the FireSense stand measures, `standGroupsCol`) has the stand
+## tables of its piece of each unit, csv/st/<layer>/<unit>/, with units.csv (the piece's area and forested area). The
+## pieces are combined here, replicate i with replicate i (every ELF's replicate i used the same climate years), into
+## one table per unit and one for the whole layer. The ELFs' reporting areas overlap (each includes a buffer shared
+## with its neighbours); each ELF's report weighs its units' pixels (`reportingWeights`, weights that add to 1 over
+## the ELFs that cover a pixel), so the pieces add up to the unit. Reports without weights count the overlap twice.
+
+#' The regional NRV (mode = 'nrvRegion')
+#'
+#' The units of `nrvRegionLayer` in the ELF reports `nrvRegionFolders`, each combined across ELFs
+#' (`nrvCombineStandParts()`), with the tables and figures of a unit of one ELF under
+#' `<simOutputPath>/postprocess/{csv,figures}/st/<layer>/<unit>/`, and the whole layer in `<layer>/<layer>/`. Forest
+#' edge density, a landscape metric per hectare, is combined by unit area into
+#' `csv/lm/<layer>/lm_nrvComparison.csv`. The NRV years are the last `nrvWindow` of the run (`start(sim)` to
+#' `end(sim)`), as in the ELF reports.
+#'
+#' @param sim A `simList`.
+#'
+#' @return The `simList`, invisibly.
+nrvRegion <- function(sim) {
+  layer <- P(sim)$nrvRegionLayer
+  folders <- P(sim)$nrvRegionFolders
+  if (anyNA(layer) || anyNA(folders)) stop("mode = 'nrvRegion' needs `nrvRegionLayer` and `nrvRegionFolders`", call. = FALSE)
+  run <- c(start(sim), end(sim))
+  period <- c(run[2] - P(sim)$nrvWindow * diff(run), run[2])
+  root <- file.path(P(sim)$simOutputPath, "postprocess")
+  sameCutOffs <- nrvRegionCheckCutOffs(folders)
+  parts <- nrvRegionParts(folders, layer, P(sim)$nrvRegionUnits)
+  if (!length(parts)) stop("No stand tables of layer '", layer, "' in the report folders", call. = FALSE)
+  unitOf <- vapply(parts, `[[`, "", "unit")
+  groups <- c(split(parts, factor(unitOf, unique(unitOf))), stats::setNames(list(parts), layer))
+  lm <- list()
+  for (u in names(groups)) {
+    ps <- groups[[u]]
+    message("fireSense_summary nrvRegion: ", layer, " ", u, " from ", length(ps), " piece(s) of ",
+            paste(unique(vapply(ps, `[[`, "", "elf")), collapse = ", "))
+    stand <- lapply(ps, function(p) nrvReadStandPart(p$dir))
+    if (!sameCutOffs) {
+      stand <- lapply(stand, function(p) {
+        p$series <- p$series[!nrvCutoffMetric(p$series$metric), ]
+        p$cc <- p$cc[!nrvCutoffMetric(p$cc$metric), ]
+        p
+      })
+    }
+    comb <- nrvCombineStandParts(stand)
+    ## the labels, order and SoF indicator of each metric, as the ELF reports gave them
+    info <- unique(data.table::rbindlist(lapply(stand, `[[`, "info"), fill = TRUE), by = "metric")
+    nrvRegionOutputs(root, layer, u, comb, info, period)
+    lm[[u]] <- nrvCombineLandscapeParts(
+      Map(function(p, s) list(lm = if (!is.na(p$lm)) {
+        d <- utils::read.csv(p$lm)
+        d[nrvSafeName(d$poly) == p$unit, ]
+      }, unitHa = s$unitHa), ps, stand), u)
+  }
+  lm <- do.call(rbind, lm)
+  if (!is.null(lm) && nrow(lm)) {
+    lm$position <- nrvPosition(lm$current, lm$lo, lm$hi)
+    d <- reproducible::checkPath(file.path(root, "csv", "lm", layer), create = TRUE)
+    utils::write.csv(lm, file.path(d, "lm_nrvComparison.csv"), row.names = FALSE)
+  }
+  invisible(sim)
+}
+
+## A unit name as a file or folder name, as NRV_summary names them
+nrvSafeName <- function(x) gsub("[/\\]", "-", x)
+
+## The position of the current condition against the NRV range: "below", "inside" or "above" (an end is inside)
+nrvPosition <- function(current, lo, hi) {
+  tol <- 1e-9 * pmax(1, abs(lo), abs(hi))
+  ifelse(current < lo - tol, "below", ifelse(current > hi + tol, "above", "inside"))
+}
+
+## What a stand-level metric is a share or total of, hence what weights it when pieces combine: a total is summed;
+## the share of the unit area (forested, youngRecent, burnedRecent) is weighted by the piece's area; a species' share
+## of the biomass by the piece's biomass (biomassTg); every other (age_, lead_, bigOld) is a share of the forested area.
+nrvStandWeightKind <- function(metric) {
+  ifelse(metric == "biomassTg", "sum",
+  ifelse(metric %in% c("forested", "youngRecent", "burnedRecent"), "unitHa",
+  ifelse(startsWith(metric, "biomass_"), "biomassTg", "forestedHa")))
+}
+
+## One piece of a unit: its stand tables in `dir` (csv/st/<layer>/<unit>/ of one ELF's report). As a list: `series`
+## (rep, time, metric, value), `cc` (metric, value), `weights` (units.csv), `unitHa`, and `info` (metric, label,
+## order, sofIndicator, as the table has them).
+nrvReadStandPart <- function(dir) {
+  f <- function(x) file.path(dir, x)
+  if (!file.exists(f("units.csv"))) {
+    stop("No units.csv in ", dir, ": this report was made before the stand tables stored their areas. ",
+         "Rerun its nrvreport before combining it.", call. = FALSE)
+  }
+  w <- utils::read.csv(f("units.csv"), colClasses = c(rep = "character"))
+  cmp <- utils::read.csv(f("st_nrvComparison.csv"))
+  list(series = utils::read.csv(f("st.csv"))[c("rep", "time", "metric", "value")],
+       cc = utils::read.csv(f("st_CC.csv"))[c("metric", "value")], weights = w, unitHa = w$unitHa[w$rep == "CC"],
+       info = cmp[intersect(c("metric", "label", "order", "sofIndicator"), names(cmp))])
+}
+
+## The pieces of the units of `layer` in the ELF report folders `folders`: a list of `unit`, `elf`, `dir` (its stand
+## tables) and `lm` (its landscape-metric comparison file, or NA). A unit that fills a whole ELF has no folder of its
+## own: its stand tables are the ELF's, csv/st/<ELF>/, and the layer's lm_nrvComparison.csv names it. `units` (NA:
+## all) are the units wanted.
+nrvRegionParts <- function(folders, layer, units = NA_character_) {
+  parts <- list()
+  for (f in folders) {
+    csv <- file.path(f, "postprocess", "csv")
+    lmFile <- file.path(csv, "lm", layer, "lm_nrvComparison.csv")
+    lmFile <- if (file.exists(lmFile)) lmFile else NA_character_
+    own <- basename(list.dirs(file.path(csv, "st", layer), recursive = FALSE))
+    whole <- if (!is.na(lmFile)) setdiff(nrvSafeName(utils::read.csv(lmFile)$poly), own) else character(0)
+    dirs <- c(stats::setNames(file.path(csv, "st", layer, own), own),
+              stats::setNames(rep(file.path(csv, "st", basename(f)), length(whole)), whole))
+    for (u in names(dirs)) {
+      if (is.na(units[1L]) || u %in% units) {
+        parts[[length(parts) + 1L]] <- list(unit = u, elf = basename(f), dir = dirs[[u]], lm = lmFile)
+      }
+    }
+  }
+  parts
+}
+
+## Whether the reports used one set of age-class cutoffs (the ageClassCutOffs line of each DONE.txt of the
+## nrvreport; a report without one is not counted). When they differ (northern ELFs use 80% of the default), the age
+## classes are not the same classes: say so, naming each report's cutoffs and the metrics left out.
+nrvRegionCheckCutOffs <- function(folders) {
+  cut <- vapply(file.path(folders, "DONE.txt"), function(f) {
+    l <- if (file.exists(f)) grep("^ageClassCutOffs", readLines(f), value = TRUE) else character(0)
+    if (length(l)) sub("^ageClassCutOffs\\s*", "", l[1L]) else NA_character_
+  }, character(1))
+  same <- length(unique(stats::na.omit(cut))) <= 1L
+  if (!same) {
+    message("fireSense_summary nrvRegion: the ELF reports use different age-class cutoffs (",
+            paste0(basename(folders), ": ", cut, collapse = "; "), "); the metrics that depend on them are left out: ",
+            "age_<class> and bigOld. Everything else is combined.")
+  }
+  same
+}
+
+## The metrics that depend on the age-class cutoffs: the age classes, and bigOld (the oldest class's lower cutoff)
+nrvCutoffMetric <- function(metric) grepl("^age_", metric) | metric == "bigOld"
+
+## Combine the pieces `parts` (nrvReadStandPart()) of one unit, or of several units as the whole layer, into one: for
+## each rep and time (and the current condition), each metric by its nrvStandWeightKind(). Only the reps and times all
+## pieces have are combined. A type that leads nowhere in a piece is absent there and counts 0; a species' share of
+## the biomass is kept only when every piece has it (each ELF keeps its own top species, so a missing one is unknown).
+## Returns the combined `series`, `cc` and `weights`, as a piece.
+nrvCombineStandParts <- function(parts) {
+  long <- do.call(rbind, lapply(seq_along(parts), function(i) {
+    p <- parts[[i]]
+    d <- rbind(data.frame(p$series, isCC = FALSE),
+               data.frame(rep = "CC", time = NA_real_, metric = p$cc$metric, value = p$cc$value, isCC = TRUE))
+    d$part <- i
+    d$key <- paste(d$rep, d$time)
+    w <- p$weights[match(d$key, paste(p$weights$rep, p$weights$time)), ]
+    d$unitHa <- w$unitHa
+    d$forestedHa <- w$forestedHa
+    bio <- d[d$metric == "biomassTg", ]
+    d$biomassTg <- bio$value[match(d$key, bio$key)]
+    d
+  }))
+  n <- length(parts)
+  common <- function(x, by) names(which(rowSums(table(x, by) > 0) == n))
+  keys <- common(long$key, long$part)
+  if (!length(keys)) stop("The pieces have no rep and time in common", call. = FALSE)
+  isBio <- startsWith(long$metric, "biomass_")
+  bio <- unique(long$metric[isBio])
+  keepBio <- intersect(bio, common(long$metric[isBio], long$part[isBio]))
+  if (length(setdiff(bio, keepBio))) {
+    message("fireSense_summary nrvRegion: species shares not in every piece are left out: ",
+            paste(setdiff(bio, keepBio), collapse = ", "))
+  }
+  long <- long[long$key %in% keys & (!startsWith(long$metric, "biomass_") | long$metric %in% keepBio), ]
+
+  pieces <- unique(long[c("part", "key", "unitHa", "forestedHa", "biomassTg")])
+  den <- rowsum(pieces[c("unitHa", "forestedHa", "biomassTg")], pieces$key, na.rm = TRUE)
+  kind <- nrvStandWeightKind(long$metric)
+  wt <- ifelse(kind == "sum", 1, ifelse(kind == "unitHa", long$unitHa,
+               ifelse(kind == "forestedHa", long$forestedHa, long$biomassTg)))
+  id <- paste(long$key, long$metric, sep = "\r")
+  out <- long[!duplicated(id), c("rep", "time", "metric", "isCC", "key")]
+  out$value <- rowsum(long$value * wt, id)[paste(out$key, out$metric, sep = "\r"), 1L]
+  k <- nrvStandWeightKind(out$metric)
+  d <- ifelse(k == "sum", 1, den[cbind(out$key, ifelse(k == "sum", "unitHa", k))])
+  out$value <- ifelse(d > 0, out$value / d, 0)
+
+  series <- out[!out$isCC, ]
+  series$rep <- as.integer(series$rep)
+  series <- series[order(series$rep, series$time, series$metric), c("rep", "time", "metric", "value")]
+  w <- out[!duplicated(out$key), c("rep", "time", "key")]
+  list(series = series, cc = out[out$isCC, c("metric", "value")],
+       weights = data.frame(w[c("rep", "time")], unitHa = den[w$key, "unitHa"], forestedHa = den[w$key, "forestedHa"],
+                            row.names = NULL))
+}
+
+## The forest edge density (the landscape metrics per hectare of the unit) of one unit from its pieces, each a list of
+## `lm` (its rows of lm_nrvComparison.csv: poly, metric, lo, hi, mid, current) and `unitHa`: the mean of each of lo,
+## hi, mid and current weighted by the pieces' areas. Only the current condition and the median are exact: the lo and
+## hi of the pieces' replicates do not add, so they are approximate, and wider than the combined replicates'. Edges
+## along ELF borders are in neither piece. Returns rows of poly, metric, lo, hi, mid, current, or NULL.
+nrvCombineLandscapeParts <- function(parts, unit) {
+  parts <- Filter(function(p) !is.null(p$lm), parts)
+  if (!length(parts)) return(NULL)
+  m <- intersect(Reduce(intersect, lapply(parts, function(p) p$lm$metric)), "forest_ed")
+  if (!length(m)) return(NULL)
+  w <- vapply(parts, function(p) p$unitHa, numeric(1))
+  mean_ <- function(col) vapply(m, function(x) {
+    stats::weighted.mean(vapply(parts, function(p) p$lm[[col]][p$lm$metric == x][1L], numeric(1)), w)
+  }, numeric(1))
+  data.frame(poly = unit, metric = m, lo = mean_("lo"), hi = mean_("hi"), mid = mean_("mid"), current = mean_("current"),
+             row.names = NULL)
+}
+
+## The tables and figures of one combined unit `comb` (nrvCombineStandParts()) of `layer`, under
+## `<root>/{csv,figures}/st/<layer>/<unit>/`: st.csv, st_CC.csv, st_nrvComparison.csv (the NRV range over the NRV years
+## `period`, as NRV_summary computes it), units.csv; a figure per group of metrics and the overview of the current
+## condition against the NRV. `info` gives each metric's label, order and SoF indicator.
+nrvRegionOutputs <- function(root, layer, unit, comb, info, period) {
+  sub <- nrvSafeName(unit)
+  lab <- function(m) { l <- info$label[match(m, info$metric)]; ifelse(is.na(l), m, l) }
+  ## a metric absent at a rep and time, or in the current condition (a type that leads nowhere there), is 0, as
+  ## NRV_summary's .fillAbsentMetrics() does
+  metrics <- union(comb$series$metric, comb$cc$metric)
+  series <- merge(expand.grid(rep = unique(comb$series$rep), time = unique(comb$series$time), metric = metrics,
+                              stringsAsFactors = FALSE), comb$series, all.x = TRUE)
+  series$value[is.na(series$value)] <- 0
+  series <- series[order(series$rep, series$time, series$metric), ]
+  series$label <- lab(series$metric)
+  cc <- data.frame(metric = metrics, label = lab(metrics), value = comb$cc$value[match(metrics, comb$cc$metric)])
+  cc$value[is.na(cc$value)] <- 0
+  ## the NRV: the smallest and largest replicate value and the median of the replicate means over the NRV years
+  inNrv <- series[series$time >= min(period) - 1e-8 & series$time <= max(period) + 1e-8, ]
+  byTime <- stats::aggregate(value ~ metric + time, inNrv, mean)
+  cmp <- data.frame(poly = unit, metric = sort(unique(inNrv$metric)))
+  cmp$lo <- as.numeric(tapply(inNrv$value, inNrv$metric, min)[cmp$metric])
+  cmp$hi <- as.numeric(tapply(inNrv$value, inNrv$metric, max)[cmp$metric])
+  cmp$mid <- as.numeric(tapply(byTime$value, byTime$metric, stats::median)[cmp$metric])
+  cmp$current <- cc$value[match(cmp$metric, cc$metric)]
+  cmp <- cmp[!is.na(cmp$current), ]
+  cmp$position <- nrvPosition(cmp$current, cmp$lo, cmp$hi)
+  cmp$label <- lab(cmp$metric)
+  for (col in intersect(c("order", "sofIndicator"), names(info))) cmp[[col]] <- info[[col]][match(cmp$metric, info$metric)]
+
+  d <- reproducible::checkPath(file.path(root, "csv", "st", layer, sub), create = TRUE)
+  utils::write.csv(series, file.path(d, "st.csv"), row.names = FALSE)
+  utils::write.csv(cc, file.path(d, "st_CC.csv"), row.names = FALSE)
+  utils::write.csv(cmp, file.path(d, "st_nrvComparison.csv"), row.names = FALSE)
+  utils::write.csv(comb$weights, file.path(d, "units.csv"), row.names = FALSE)
+
+  figDir <- reproducible::checkPath(file.path(root, "figures", "st", layer, sub), create = TRUE)
+  title <- paste(layer, unit, sep = ": ")
+  groups <- list(age = grepl("^age_", series$metric) | series$metric == "bigOld",
+                 disturbance = series$metric %in% c("burnedRecent", "youngRecent"),
+                 leading = grepl("^lead_", series$metric), speciesBiomass = startsWith(series$metric, "biomass_"),
+                 biomass = series$metric == "biomassTg")
+  for (g in names(groups)) {
+    s <- series[groups[[g]], ]
+    if (!nrow(s)) next
+    ggplot2::ggsave(file.path(figDir, paste0("stand_", g, ".png")), nrvSeriesFigure(s, cc, period, title),
+                    width = 9, height = 5, units = "in")
+  }
+  if (nrow(cmp)) {
+    ncol <- min(4L, nrow(cmp))
+    ggplot2::ggsave(file.path(figDir, "current_condition_overview_p1.png"), nrvOverviewFigure(cmp, title, ncol),
+                    width = max(8, 4 * ncol), height = 2 + 1.1 * ceiling(nrow(cmp) / ncol), limitsize = FALSE)
+  }
+  invisible()
+}
+
+## A stand-level figure of a combined unit: each replicate a thin line, the median over replicates bold, the current
+## condition a circle at the first time, the NRV years shaded; one colour per metric (by its label)
+nrvSeriesFigure <- function(series, cc, period, title) {
+  med <- stats::aggregate(value ~ label + time, series, stats::median)
+  ccPts <- data.frame(label = cc$label[match(unique(series$label), cc$label)], time = min(series$time))
+  ccPts$value <- cc$value[match(ccPts$label, cc$label)]
+  ggplot2::ggplot(series, ggplot2::aes(time, value, colour = label)) +
+    ggplot2::annotate("rect", xmin = min(period), xmax = max(period), ymin = -Inf, ymax = Inf, alpha = 0.15, fill = "orange") +
+    ggplot2::geom_line(ggplot2::aes(group = interaction(label, rep)), alpha = 0.35, linewidth = 0.3) +
+    ggplot2::geom_line(data = med, linewidth = 1) +
+    ggplot2::geom_point(data = ccPts, shape = 1, size = 2.5, stroke = 1) +
+    ggplot2::labs(x = "Simulation year", y = NULL, colour = NULL, title = title,
+                  caption = "thin lines: replicates; bold: median; circle: current condition; shaded: NRV years") +
+    ggplot2::theme_bw(base_size = 12)
+}
+
+## The current condition of each metric against its NRV range: a grey bar the range, a tick the median, a dot the
+## current condition coloured by its position
+nrvOverviewFigure <- function(cmp, title, ncol) {
+  cmp$label <- factor(cmp$label, unique(cmp$label[order(if (is.null(cmp$order)) seq_len(nrow(cmp)) else cmp$order)]))
+  ggplot2::ggplot(cmp) +
+    ggplot2::geom_segment(ggplot2::aes(x = lo, xend = hi, y = 0, yend = 0), colour = "grey75", linewidth = 4) +
+    ggplot2::geom_point(ggplot2::aes(x = mid, y = 0), shape = 124, size = 3) +
+    ggplot2::geom_point(ggplot2::aes(x = current, y = 0, colour = position), size = 3) +
+    ggplot2::scale_colour_manual(values = stats::setNames(positionColours, c("below", "inside", "above")),
+                                 drop = FALSE, name = "current condition") +
+    ggplot2::facet_wrap(~label, scales = "free_x", ncol = ncol, labeller = ggplot2::label_wrap_gen(30)) +
+    ggplot2::labs(x = "metric value (grey bar: NRV range over the NRV years)", y = NULL,
+                  title = paste("Current condition relative to the NRV:", title)) +
+    ggplot2::theme_bw(base_size = 9) +
+    ggplot2::theme(legend.position = "bottom", axis.text.y = ggplot2::element_blank(),
+                   axis.ticks.y = ggplot2::element_blank())
 }
 
 #' No default inputs
