@@ -1,5 +1,7 @@
 # fireSense_summary (development version)
 
+* Hindcast (single mode) counts each observed fire's area on `landcoverDT`'s pixels, the pixels the simulation can burn, as the spread fit counts its target size (`fireSenseUtils::hindcastObserved(burnablePixels)`, fireSenseUtils#223). Without `landcoverDT` it is the pixels of `flammableRTM` above 0, as before.
+
 * Mode `"variancePartition"` reads its commonality ledgers with `fireSenseUtils::readFitLedger()`, which replaces the removed `readSpreadFitLedger()` (fireSenseUtils#273). Behaviour unchanged: each named ledger file only.
 
 * Mode `"ELFmap"` no longer stops when no reported ELF has an `nrvInside.csv` (reports made before NRV_summary#32): the burn-probability maps do not need it. The "% inside NRV" maps are made from the ELFs that have the file and skipped, with one warning, when none does. `nrvInsideTable()` and `nrvStandPositions()` return a table with their columns and no rows then.

@@ -28,6 +28,7 @@ test_that("inputs are the expected names and classes", {
       flammableRTM       = "SpatRaster",
       ignitionFirePoints = "SpatVector",
       ignitionsAndEscapes = "data.table",
+      landcoverDT        = "data.table",
       outputsDF          = "data.table",
       rasterToMatch      = "SpatRaster",
       rasterToMatchELF   = "SpatRaster",

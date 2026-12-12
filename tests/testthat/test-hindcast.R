@@ -94,6 +94,17 @@ test_that("hindcast counts the observed area on the burnable pixels of flammable
   expect_equal(obs$areaBurnedHaPolygon, 500)               # the polygon's whole area
 })
 
+test_that("hindcast counts an observed fire's area on the landcoverDT pixels, as the spread fit does", {
+  s <- makeHindcastSim()
+  ## flammableRTM is unchanged; only the first three columns are landcoverDT pixels (the fit's burnable pixels)
+  fl <- terra::rast(s$rasterToMatchELF)
+  s$landcoverDT <- data.table::data.table(pixelID = which(terra::colFromCell(fl, seq_len(terra::ncell(fl))) <= 3))
+  out <- SpaDES.core::outputPath(s)
+  SpaDES.core::spades(s, debug = FALSE)
+  obsSizes <- data.table::fread(file.path(out, "hindcast_observedSizes.csv"))
+  expect_equal(obsSizes$ha[obsSizes$cause == "natural"], 200)  # fire B's two landcoverDT pixels of its five
+})
+
 test_that("hindcast stops when flammableRTM is missing", {
   s <- makeHindcastSim()
   s$flammableRTM <- NULL

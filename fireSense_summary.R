@@ -9,7 +9,7 @@ defineModule(sim, list(
     person("Ian MS", "Eddy", email = "ian.eddy@nrcan-rncan.gc.ca", role = "aut")
   ),
   childModules = character(0),
-  version = list(fireSense_summary = "1.1.0.9018"),
+  version = list(fireSense_summary = "1.1.0.9019"),
   timeframe = as.POSIXlt(c(NA, NA)),
   timeunit = "year",
   citation = list("citation.bib"),
@@ -19,7 +19,7 @@ defineModule(sim, list(
     "assertthat", "cowplot", "data.table", "fs", "ggplot2", "googledrive", "httr2",
     "FOR-CAST/fireregimetools@main (>= 0.1.0.9002)", ## fetch_nfdb_points(); load_nfdb_polys(fire_years = NULL)
     "qs2", "RColorBrewer", "reproducible", "sf", "terra", "tidyterra",
-    "PredictiveEcology/fireSenseUtils@development (>= 0.2.3.9202)", ## readFitLedger() (9202, fireSenseUtils#273); spreadVariancePartition(), commonalityPartition(), hindcastAnnualAreas() (9197, after fireSenseUtils#266); plotHistoricFires(escapeSizeHa) (9193); mosaicELFs() (9187); plotELFs(metrics, metric, metricCol, metricRange, metricTitle) (9144); plotHistoricFires(sizeCol = "SIZE_HA"); fireSenseFireCauses; fireCauseCodes() via hindcastObserved(fireCauses); hindcast*(); hindcastObserved()$points, flammableRTM; ELFmetricsFilename(); escapes from burned-area polygons (#187)
+    "PredictiveEcology/fireSenseUtils@development (>= 0.2.3.9206)", ## hindcastObserved(burnablePixels) (9206, fireSenseUtils#223); readFitLedger() (9202, fireSenseUtils#273); spreadVariancePartition(), commonalityPartition(), hindcastAnnualAreas() (9197, after fireSenseUtils#266); plotHistoricFires(escapeSizeHa) (9193); mosaicELFs() (9187); plotELFs(metrics, metric, metricCol, metricRange, metricTitle) (9144); plotHistoricFires(sizeCol = "SIZE_HA"); fireSenseFireCauses; fireCauseCodes() via hindcastObserved(fireCauses); hindcast*(); hindcastObserved()$points, flammableRTM; ELFmetricsFilename(); escapes from burned-area polygons (#187)
     "PredictiveEcology/SpaDES.core@development (>= 3.2.1.9077)", ## dirnamesFromSet() named by replicate id, repFiles(), resolveSimYears(), padYears()
     "PredictiveEcology/SpaDES.tools@development (>= 2.1.1.9000)"
   ),
@@ -140,6 +140,10 @@ defineModule(sim, list(
     expectsInput("flammableRTM", "SpatRaster", sourceURL = NA,
                  paste("Optional; hindcast (single mode). The burnable pixels of the core and the buffer (from",
                        "`fireSense_burn`): the area an observed fire polygon could have burned in the simulation.")),
+    expectsInput("landcoverDT", "data.table", sourceURL = NA,
+                 paste("Optional; hindcast (single mode). `pixelID` of the pixels the simulation can burn (from",
+                       "`fireSense_dataPrepPredict`): an observed fire's area is counted on them, as the spread fit",
+                       "counts it (`fireSenseUtils::burnableFireHa()`). `NULL`: the pixels of `flammableRTM` above 0.")),
     expectsInput("rstAnnualBurnID", "SpatRaster", sourceURL = NA,
                  "Optional; hindcast (single mode). This year's fire IDs from `fireSense_burn`."),
     expectsInput("fireSense_SpreadParamSet", "integer", sourceURL = NA,
@@ -335,7 +339,7 @@ hindcastSave <- function(sim) {
   obs <- fireSenseUtils::hindcastObserved(sim$rasterToMatchELF, sim$ignitionFirePoints, sim$firePolys,
                                           P(sim)$hindcastYear, escapeSizeHa = P(sim)$escapeSizeHa,
                                           flammableRTM = sim$flammableRTM, fireCauses = P(sim)$fireCauses,
-                                          coreStart = TRUE)
+                                          coreStart = TRUE, burnablePixels = sim$landcoverDT$pixelID)
   tables <- list(reps = mod$hindcastReps, sizes = mod$hindcastSizes, observed = obs$counts,
                  observedSizes = obs$sizes)
   files <- file.path(outputPath(sim), hindcastFiles[names(tables)])
