@@ -199,3 +199,14 @@ test_that("ELFmap mode with comparison tables for only some ELFs maps those and 
   expect_identical(names(seen$files$NRVburnProbability), c("6.4", "9.3"))
   expect_identical(data.table::fread(file.path(out, "ELFmap_insideNRV.csv"), colClasses = list(character = "ELF"))$ELF, "6.4")
 })
+
+test_that("nrvInsideTable reads a comparison table with a header and no rows as no tests", {
+  nrv <- withr::local_tempdir()
+  writeNrvFixture(nrv, "6.4", nTests = 2L, nInside = 1L, stand = c(0L, 0L))
+  d <- file.path(nrv, "6.4", "postprocess", "csv", "st", "6.4")
+  dir.create(d, recursive = TRUE)
+  writeLines("poly,metric,lo,hi,mid,current,position", file.path(d, "st_nrvComparison.csv"))
+  got <- moduleFun("nrvInsideTable")("6.4", nrv)
+  expect_identical(got$nTests, 2L)
+  expect_identical(got$pctInsideStand, NA_real_)
+})

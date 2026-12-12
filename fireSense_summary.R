@@ -647,7 +647,9 @@ nrvTests <- function(path, elf) {
   stFiles <- filesBelow(path, elf, "^st_nrvComparison[.]csv$")
   stFiles <- stFiles[basename(dirname(stFiles)) == elf & basename(dirname(dirname(stFiles))) == "st"]
   read <- function(f, group) {
-    d <- data.table::fread(f)
+    ## character even in a table with a header and no rows (fread would read those columns as logical)
+    d <- data.table::fread(f, colClasses = list(character = intersect(c("poly", "metric", "label", "position"),
+                                                                      names(data.table::fread(f, nrows = 0)))))
     if (!"label" %in% names(d)) d$label <- d$metric
     d <- d[nrvTested(d), ]
     data.table::data.table(group = rep(group, nrow(d)), poly = as.character(d$poly), metric = d$metric,
@@ -980,6 +982,7 @@ nrvRegion <- function(sim) {
       }, unitHa = s$unitHa), ps, stand), u)
   }
   lm <- do.call(rbind, lm)
+  if (!is.null(lm)) lm <- lm[is.finite(lm$current), ] ## as NRV_summary's .nrvComparison()
   if (!is.null(lm) && nrow(lm)) {
     lm$position <- nrvPosition(lm$current, lm$lo, lm$hi)
     d <- reproducible::checkPath(file.path(root, "csv", "lm", layer), create = TRUE)
@@ -1124,8 +1127,8 @@ nrvCombineStandParts <- function(parts) {
 ## hi of the pieces' replicates do not add, so they are approximate, and wider than the combined replicates'. Edges
 ## along ELF borders are in neither piece. Returns rows of poly, metric, lo, hi, mid, current, or NULL.
 nrvCombineLandscapeParts <- function(parts, unit) {
-  parts <- Filter(function(p) !is.null(p$lm), parts)
-  if (!length(parts)) return(NULL)
+  ## a piece without the metric (no lm table, or no row for the unit) leaves the unit without it: the others are not
+  ## the whole unit
   m <- intersect(Reduce(intersect, lapply(parts, function(p) p$lm$metric)), "forest_ed")
   if (!length(m)) return(NULL)
   w <- vapply(parts, function(p) p$unitHa, numeric(1))
@@ -1155,13 +1158,18 @@ nrvRegionOutputs <- function(root, layer, unit, comb, info, period) {
   cc$value[is.na(cc$value)] <- 0
   ## the NRV: the smallest and largest replicate value and the median of the replicate means over the NRV years
   inNrv <- series[series$time >= min(period) - 1e-8 & series$time <= max(period) + 1e-8, ]
+  if (!nrow(inNrv)) {
+    stop("nrvRegion: no time of the ELF reports' tables (", paste(range(series$time), collapse = " to "),
+         ") is in the NRV years ", paste(round(period), collapse = " to "), ": set the times of this run to those of ",
+         "the ELF runs", call. = FALSE)
+  }
   byTime <- stats::aggregate(value ~ metric + time, inNrv, mean)
   cmp <- data.frame(poly = unit, metric = sort(unique(inNrv$metric)))
   cmp$lo <- as.numeric(tapply(inNrv$value, inNrv$metric, min)[cmp$metric])
   cmp$hi <- as.numeric(tapply(inNrv$value, inNrv$metric, max)[cmp$metric])
   cmp$mid <- as.numeric(tapply(byTime$value, byTime$metric, stats::median)[cmp$metric])
   cmp$current <- cc$value[match(cmp$metric, cc$metric)]
-  cmp <- cmp[!is.na(cmp$current), ]
+  cmp <- cmp[is.finite(cmp$current), ]
   cmp$position <- nrvPosition(cmp$current, cmp$lo, cmp$hi)
   cmp$label <- lab(cmp$metric)
   for (col in intersect(c("order", "sofIndicator"), names(info))) cmp[[col]] <- info[[col]][match(cmp$metric, info$metric)]

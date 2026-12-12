@@ -1,6 +1,6 @@
 # fireSense_summary (development version)
 
-* New mode `"nrvRegion"`: one NRV per unit of a reporting layer, and one for the whole layer, combined across several ELFs' NRV reports (new parameters `nrvRegionLayer`, `nrvRegionFolders`, `nrvRegionUnits`, `nrvWindow`). It was NRV_summary's `mode = "region"`, which moves here because it only reads the tables NRV_summary writes (NRV_summary#45). The tables are the same; the figures are simpler: replicate lines, median and current condition per group of metrics, and one overview page.
+* New mode `"nrvRegion"`: one NRV per unit of a reporting layer, and one for the whole layer, combined across several ELFs' NRV reports (new parameters `nrvRegionLayer`, `nrvRegionFolders`, `nrvRegionUnits`, `nrvWindow`). It was NRV_summary's `mode = "region"`, which moves here because it only reads the tables NRV_summary writes (NRV_summary#45). The tables have the same names and columns (the SoF indicator and order of each metric come from the ELF tables); the figures are simpler: replicate lines, median and current condition per group of metrics, and one overview page.
 
 * Mode `"ELFmap"` counts each ELF's NRV tests from NRV_summary's comparison tables (`lm_nrvComparison.csv` of the ELF's own reporting layers, `st_nrvComparison.csv` of its reporting area) instead of reading `nrvInside.csv`, which NRV_summary no longer writes. The rule for which rows are tests (`nrvTested()`) is now here. A unit's stand table under the ELF layer is no longer counted a second time with reporting weights.
 

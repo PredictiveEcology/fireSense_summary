@@ -185,10 +185,32 @@ test_that("different age-class cutoffs: the age metrics are left out, the rest c
 test_that("the NRV range of a combined unit is over the NRV years, the replicates' extremes and the median of their mean", {
   root <- withr::local_tempdir()
   fA <- writePart(root, "A", list(u1 = unitA), rep2Shift = 5) ## rep 2 is 5 higher; times 0 and 100
+  st <- file.path(fA, "postprocess", "csv", "st", "L", "u1", "st.csv")
+  s <- utils::read.csv(st)
+  s$value[s$time == 0] <- s$value[s$time == 0] + 100 ## outside the NRV years: must not count
+  utils::write.csv(s, st, row.names = FALSE)
   pp <- runRegion(fA) ## nrvWindow 0.5: the NRV years are 50 to 100, so time 100 only
   cmp <- utils::read.csv(file.path(pp, "csv", "st", "L", "u1", "st_nrvComparison.csv"))
   r <- cmp[cmp$metric == "age_Old", ]
   expect_equal(c(r$lo, r$hi, r$mid, r$current), c(80, 85, 82.5, 80))
   expect_identical(r$position, "inside")
   expect_identical(names(cmp), c("poly", "metric", "lo", "hi", "mid", "current", "position", "label", "order"))
+})
+
+test_that("nrvRegion stops, naming both, when no time of the tables is in the NRV years", {
+  root <- withr::local_tempdir()
+  fA <- writePart(root, "A", list(u1 = unitA))
+  out <- withr::local_tempdir()
+  expect_error(SpaDES.core::simInitAndSpades(
+    times = list(start = 1000, end = 2000),
+    params = list(fireSense_summary = list(mode = "nrvRegion", nrvRegionLayer = "L", nrvRegionFolders = fA,
+                                           simOutputPath = out)),
+    modules = "fireSense_summary",
+    paths = list(modulePath = modulePath, outputPath = out, cachePath = file.path(out, "cache"),
+                 inputPath = file.path(out, "in"))), "no time .*0 to 100.* NRV years 1700 to 2000")
+})
+
+test_that("forest edge density is left out of a unit when one piece has no lm table", {
+  lmA <- data.frame(poly = "u1", metric = "forest_ed", lo = 2, hi = 4, mid = 3, current = 5)
+  expect_null(moduleFun("nrvCombineLandscapeParts")(list(list(lm = lmA, unitHa = 100), list(lm = NULL, unitHa = 300)), "u1"))
 })
