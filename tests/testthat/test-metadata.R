@@ -51,7 +51,7 @@ test_that("parameters are the expected names", {
   expect_identical(
     sort(md$parameters$paramName),
     sort(c(".neverCache", ".plots", ".runName", ".studyAreaName", "burnProbabilityMap", "climateScenario", "commonalityHindcastPaths", "commonalityLedgerFolder", "commonalityLedgers", "escapeSizeHa", "fireCauses", "hindcastInterval",
-           "hindcastYear", "mode", "nrvComparisonPath", "reportedELFs", "repMaps", "reps", "simOutputPath", "years"))
+           "hindcastYear", "mode", "nrvComparisonPath", "nrvRegionFolders", "nrvRegionLayer", "nrvRegionUnits", "nrvWindow", "reportedELFs", "repMaps", "reps", "simOutputPath", "years"))
   )
 })
 
@@ -71,7 +71,8 @@ test_that("parameter classes and defaults are as declared", {
     stats::setNames(unlist(p$paramClass), p$paramName),
     c(.neverCache = "character", .plots = "character", .runName = "character", .studyAreaName = "character", burnProbabilityMap = "logical", climateScenario = "character", commonalityHindcastPaths = "character", commonalityLedgerFolder = "character",
       commonalityLedgers = "character", escapeSizeHa = "numeric", fireCauses = "character", hindcastInterval = "numeric",
-      hindcastYear = "integer", mode = "character", nrvComparisonPath = "character", repMaps = "logical", reportedELFs = "character", reps = "integer",
+      hindcastYear = "integer", mode = "character", nrvComparisonPath = "character",
+      nrvRegionFolders = "character", nrvRegionLayer = "character", nrvRegionUnits = "character", nrvWindow = "numeric", repMaps = "logical", reportedELFs = "character", reps = "integer",
       simOutputPath = "character", years = "integer")
   )
   dflt <- stats::setNames(p$default, p$paramName)
@@ -89,6 +90,7 @@ test_that("parameter classes and defaults are as declared", {
   expect_true(dflt$repMaps)
   expect_true(is.na(dflt$.runName))
   expect_true(is.na(dflt$commonalityLedgers))       # no commonality partition unless asked
+  expect_identical(dflt$nrvWindow, 0.3)             # as the ELF reports' (global.R)
 })
 
 test_that("the module declares the functions the tests reach for", {

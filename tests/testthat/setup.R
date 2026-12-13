@@ -61,14 +61,21 @@ moduleFun <- function(name) {
 
 ## Fixtures shared by test-ELFmap.R and test-burnProbabilityMap.R (here, not a helper file: runELFmap() needs modulePath)
 
+## the NRV comparison tables of one ELF's report below <path>/<elf>/<depth>/: `nTests` tests, `nInside` of them inside
+## the NRV range, of which `stand` = c(tests, inside) are stand-level (st/<elf>/st_nrvComparison.csv) and the rest
+## landscape metrics of the ELF's reporting layer (lm/ELF/lm_nrvComparison.csv)
 writeNrvFixture <- function(path, elf, nTests, nInside, depth = "postprocess/csv", stand = c(nTests, nInside)) {
-  d <- file.path(path, elf, depth)
-  dir.create(d, recursive = TRUE)
-  g <- data.frame(poly = elf, group = c("landscape", "stand"), nTests = c(nTests - stand[1], stand[1]),
-                  nInside = c(nInside - stand[2], stand[2]))
-  g <- g[g$nTests > 0, ]
-  g$pctInside <- 100 * g$nInside / g$nTests
-  utils::write.csv(g, file.path(d, "nrvInside.csv"), row.names = FALSE)
+  write <- function(n, inside, prefix, dir, file) {
+    if (n == 0) return(invisible())
+    d <- file.path(path, elf, depth, dir)
+    dir.create(d, recursive = TRUE, showWarnings = FALSE)
+    pos <- rep(c("inside", "above"), c(inside, n - inside))
+    utils::write.csv(data.frame(poly = elf, metric = paste0(prefix, seq_len(n)), lo = 0, hi = 1, mid = 0.5,
+                                current = ifelse(pos == "inside", 0.5, 2), position = pos),
+                     file.path(d, file), row.names = FALSE)
+  }
+  write(stand[1], stand[2], "age_", file.path("st", elf), "st_nrvComparison.csv")
+  write(nTests - stand[1], nInside - stand[2], "lsm_", file.path("lm", "ELF"), "lm_nrvComparison.csv")
 }
 
 
