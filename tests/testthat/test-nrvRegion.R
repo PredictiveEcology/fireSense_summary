@@ -95,6 +95,11 @@ test_that("forest edge density combines by unit area; the envelope ends are appr
   expect_equal(cmp$lo, (2 * 100 + 6 * 300) / 400)
   expect_equal(cmp$hi, (4 * 100 + 8 * 300) / 400)
   expect_identical(cmp$position, "below") ## 2 is under the combined range 5-7
+  ## interior forest (% of the unit) combines the same way
+  lmA$metric <- lmB$metric <- "forest_cpland"
+  cmp <- moduleFun("nrvCombineLandscapeParts")(list(list(lm = lmA, unitHa = 100), list(lm = lmB, unitHa = 300)), "u1")
+  expect_identical(cmp$metric, "forest_cpland")
+  expect_equal(cmp$mid, (3 * 100 + 7 * 300) / 400)
   ## a metric that is not per hectare is not combined
   lmA$metric <- lmB$metric <- "ed_count"
   expect_null(moduleFun("nrvCombineLandscapeParts")(list(list(lm = lmA, unitHa = 100), list(lm = lmB, unitHa = 300)), "u1"))
