@@ -1121,15 +1121,15 @@ nrvCombineStandParts <- function(parts) {
                             row.names = NULL))
 }
 
-## The forest edge density (the landscape metrics per hectare of the unit) of one unit from its pieces, each a list of
-## `lm` (its rows of lm_nrvComparison.csv: poly, metric, lo, hi, mid, current) and `unitHa`: the mean of each of lo,
-## hi, mid and current weighted by the pieces' areas. Only the current condition and the median are exact: the lo and
+## The forest edge density and interior forest (the landscape metrics per hectare or per cent of the unit) of one unit
+## from its pieces, each a list of `lm` (its rows of lm_nrvComparison.csv: poly, metric, lo, hi, mid, current) and
+## `unitHa`: the mean of each of lo, hi, mid and current weighted by the pieces' areas. Only the current condition and the median are exact: the lo and
 ## hi of the pieces' replicates do not add, so they are approximate, and wider than the combined replicates'. Edges
 ## along ELF borders are in neither piece. Returns rows of poly, metric, lo, hi, mid, current, or NULL.
 nrvCombineLandscapeParts <- function(parts, unit) {
   ## a piece without the metric (no lm table, or no row for the unit) leaves the unit without it: the others are not
   ## the whole unit
-  m <- intersect(Reduce(intersect, lapply(parts, function(p) p$lm$metric)), "forest_ed")
+  m <- intersect(Reduce(intersect, lapply(parts, function(p) p$lm$metric)), c("forest_ed", "forest_cpland"))
   if (!length(m)) return(NULL)
   w <- vapply(parts, function(p) p$unitHa, numeric(1))
   mean_ <- function(col) vapply(m, function(x) {
