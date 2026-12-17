@@ -48,3 +48,57 @@ testPaths <- local({
   }
   paths
 })
+
+## A function of the module, as the module sees it (the module is not attached in the package rendition).
+moduleFun <- function(name) {
+  out <- withr::local_tempdir(.local_envir = parent.frame())
+  SpaDES.core::simInit(times = list(start = 0, end = 1),
+                       params = list(fireSense_summary = list(mode = "ELFmap", simOutputPath = out)),
+                       modules = "fireSense_summary",
+                       paths = list(modulePath = modulePath, outputPath = out, cachePath = file.path(out, "cache"),
+                                    inputPath = file.path(out, "in")))$.mods$fireSense_summary[[name]]
+}
+
+## Fixtures shared by test-ELFmap.R and test-burnProbabilityMap.R (here, not a helper file: runELFmap() needs modulePath)
+
+## the NRV comparison tables of one ELF's report below <path>/<elf>/<depth>/: `nTests` tests, `nInside` of them inside
+## the NRV range, of which `stand` = c(tests, inside) are stand-level (st/<elf>/st_nrvComparison.csv) and the rest
+## landscape metrics of the ELF's reporting layer (lm/ELF/lm_nrvComparison.csv)
+writeNrvFixture <- function(path, elf, nTests, nInside, depth = "postprocess/csv", stand = c(nTests, nInside)) {
+  write <- function(n, inside, prefix, dir, file) {
+    if (n == 0) return(invisible())
+    d <- file.path(path, elf, depth, dir)
+    dir.create(d, recursive = TRUE, showWarnings = FALSE)
+    pos <- rep(c("inside", "above"), c(inside, n - inside))
+    utils::write.csv(data.frame(poly = elf, metric = paste0(prefix, seq_len(n)), lo = 0, hi = 1, mid = 0.5,
+                                current = ifelse(pos == "inside", 0.5, 2), position = pos),
+                     file.path(d, file), row.names = FALSE)
+  }
+  write(stand[1], stand[2], "age_", file.path("st", elf), "st_nrvComparison.csv")
+  write(nTests - stand[1], nInside - stand[2], "lsm_", file.path("lm", "ELF"), "lm_nrvComparison.csv")
+}
+
+
+## <out>/<ELF>/mainSim/<stem>.tif, as an NRV report leaves them
+writeBurnMap <- function(out, elf, stem) {
+  d <- file.path(out, elf, "mainSim"); dir.create(d, recursive = TRUE, showWarnings = FALSE)
+  f <- file.path(d, paste0(stem, ".tif"))
+  terra::writeRaster(terra::rast(nrows = 2, ncols = 2, xmin = 0, xmax = 2, ymin = 0, ymax = 2, crs = "EPSG:3978", vals = 0.01), f)
+  f
+}
+
+runELFmap <- function(out, params = list(), env = parent.frame()) {
+  seen <- new.env()
+  testthat::local_mocked_bindings(
+    plotELFs = function(...) graphics::plot(1),
+    mosaicELFs = function(files, ELFs, filename, ...) { seen$files <- files; seen$ELFs <- ELFs; seen$filename <- filename; filename },
+    .package = "fireSenseUtils", .env = env)
+  ELFs <- list(rasWhole = list(`6.4` = 1), rasCentered = list())
+  SpaDES.core::simInitAndSpades(
+    times = list(start = 0, end = 1),
+    params = list(fireSense_summary = c(list(mode = "ELFmap", reportedELFs = c("6.4", "9.3"), simOutputPath = out, .plots = "png"), params)),
+    modules = "fireSense_summary", objects = list(ELFs = ELFs),
+    paths = list(modulePath = modulePath, outputPath = out, cachePath = file.path(out, "cache"), inputPath = file.path(out, "in")))
+  seen
+}
+
